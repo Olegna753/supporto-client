@@ -8,8 +8,6 @@ name: Compila Supporto
 
 on:
   workflow_dispatch:
-  push:
-    paths: [".github/workflows/compila.yml", "logo.png", "icona.png"]
 
 permissions:
   contents: read
