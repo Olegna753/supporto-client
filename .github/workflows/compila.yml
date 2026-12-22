@@ -16,7 +16,7 @@ permissions:
 
 env:
   # ===== DATI DA MODIFICARE SE CAMBIA QUALCOSA =====
-  NOME_APP: "TouchDmisSupport"    # solo lettere e numeri, senza spazi
+  NOME_APP: "TouchDMISSupport"    # solo lettere e numeri, senza spazi
   SERVER: "94.125.236.152"
   CHIAVE: "E5XO86OYUcgcItsL0cRgm70GDw8KNHnG9HKooKngg8M="   # chiave PUBBLICA
   # =================================================
@@ -132,6 +132,7 @@ jobs:
                   "key": chiave,
                   "verification-method": "use-temporary-password",
                   "lang": "en",               # interfaccia sempre in inglese
+                  "theme": "light",           # tema sempre chiaro
               },
           }
           with open("src/supporto.json", "w", encoding="utf-8") as f:
