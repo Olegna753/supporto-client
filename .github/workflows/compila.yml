@@ -163,6 +163,11 @@ jobs:
               'const APP_PREFIX: &str = "rustdesk";',
               f'const APP_PREFIX: &str = "{nome.lower()}";')
 
+          # Scritta "Alimentato da RustDesk" piu' discreta, adatta a ogni tema
+          sostituisci("flutter/lib/common.dart",
+              "          opacity: 0.5,\n          child: Text(\n            translate(\"powered_by_me\"),",
+              "          opacity: 0.25,\n          child: Text(\n            translate(\"powered_by_me\"),")
+
           # Nome mostrato da Windows (il copyright originale resta)
           rc = "flutter/windows/runner/Runner.rc"
           sostituisci(rc, '"RustDesk Remote Desktop"', f'"{nome} (basato su RustDesk)"')
@@ -221,6 +226,7 @@ jobs:
           cp LICENCE consegna/LICENZA.txt
           {
             echo "$NOME_APP e' una versione modificata di RustDesk 1.4.7, licenza AGPL-3.0 (LICENZA.txt)."
+            echo "Versione modificata e compilata il $(date +%d/%m/%Y)."
             echo "Sorgente originale: https://github.com/rustdesk/rustdesk/tree/$RUSTDESK_COMMIT"
             echo "Modifiche e compilazione: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           } > consegna/NOTE.txt
