@@ -1,4 +1,3 @@
-
 # Client di assistenza "Supporto", basato su RustDesk 1.4.7
 # https://github.com/rustdesk/rustdesk - licenza AGPL-3.0
 #
@@ -10,14 +9,14 @@ name: Compila Supporto
 on:
   workflow_dispatch:
   push:
-    paths: [".github/workflows/compila.yml"]
+    paths: [".github/workflows/compila.yml", "logo.png", "icona.png"]
 
 permissions:
   contents: read
 
 env:
   # ===== DATI DA MODIFICARE SE CAMBIA QUALCOSA =====
-  NOME_APP: "Supporto"            # solo lettere e numeri, senza spazi
+  NOME_APP: "TouchDmisSupport"    # solo lettere e numeri, senza spazi
   SERVER: "94.125.236.152"
   CHIAVE: "E5XO86OYUcgcItsL0cRgm70GDw8KNHnG9HKooKngg8M="   # chiave PUBBLICA
   # =================================================
@@ -170,6 +169,48 @@ jobs:
           sostituisci(rc, 'VALUE "ProductName", "RustDesk"', f'VALUE "ProductName", "{nome}"')
           sostituisci(rc, '"rustdesk.exe"', f'"{nome}.exe"')
 
+      # Facoltativi, nella pagina principale del repository:
+      #   logo.png  = immagine in alto nella finestra
+      #   icona.png = icona del programma (quadrata)
+      - name: Scarica le tue immagini
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: personale
+
+      - name: Applica le tue immagini
+        shell: bash
+        run: |
+          python -m pip install --quiet pillow
+          cat > immagini.py <<'FINE'
+          import os
+          from PIL import Image
+
+          if os.path.isfile("personale/logo.png"):
+              im = Image.open("personale/logo.png").convert("RGBA")
+              im.thumbnail((900, 180), Image.LANCZOS)
+              im.save("flutter/assets/logo.png")
+              print("Logo applicato")
+          else:
+              print("logo.png non presente: nessun logo")
+
+          if os.path.isfile("personale/icona.png"):
+              im = Image.open("personale/icona.png").convert("RGBA")
+              lato = max(im.size)
+              q = Image.new("RGBA", (lato, lato), (0, 0, 0, 0))
+              q.paste(im, ((lato - im.width) // 2, (lato - im.height) // 2))
+              q = q.resize((256, 256), Image.LANCZOS)
+              misure = [(n, n) for n in (16, 24, 32, 48, 64, 128, 256)]
+              for f in ("res/icon.ico", "flutter/windows/runner/resources/app_icon.ico"):
+                  q.save(f, sizes=misure)
+              q.save("res/tray-icon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
+              q.save("flutter/assets/icon.png")
+              print("Icona applicata")
+          else:
+              print("icona.png non presente: icona originale")
+          FINE
+          python immagini.py
+          rm -rf immagini.py personale
+
       - name: Salva l'elenco delle modifiche
         shell: bash
         run: |
@@ -196,25 +237,41 @@ jobs:
           version: ${{ env.LLVM_VERSION }}
 
       - name: Installa Flutter
-        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
-        with:
-          channel: "stable"
-          flutter-version: ${{ env.FLUTTER_VERSION }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://storage.googleapis.com/flutter_infra_release/releases"
+          $elenco = Invoke-RestMethod "$base/releases_windows.json" -MaximumRetryCount 5 -RetryIntervalSec 10
+          $rel = $elenco.releases | Where-Object {
+            $_.channel -eq "stable" -and $_.version -eq $env:FLUTTER_VERSION -and $_.archive -notmatch "arm64"
+          } | Select-Object -First 1
+          if (-not $rel) { throw "Versione di Flutter non trovata" }
+          $zip = "$env:RUNNER_TEMP\flutter.zip"
+          Invoke-WebRequest "$base/$($rel.archive)" -OutFile $zip -MaximumRetryCount 5 -RetryIntervalSec 10
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $rel.sha256) { throw "Download di Flutter danneggiato: rilancia la compilazione" }
+          7z x $zip "-oC:\" -y -bso0 -bsp0
+          if ($LASTEXITCODE -ne 0) { throw "Estrazione di Flutter non riuscita" }
+          Remove-Item $zip
+          if (-not (Test-Path C:\flutter\bin\flutter.bat)) { throw "Flutter non trovato dopo l'estrazione" }
+          git config --global --add safe.directory "*"
+          "C:\flutter\bin" >> $env:GITHUB_PATH
+          "FLUTTER_ROOT=C:\flutter" >> $env:GITHUB_ENV
 
       - name: Usa il motore Flutter di RustDesk
         run: |
+          $ErrorActionPreference = "Stop"
           flutter doctor -v
           flutter precache --windows
-          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
-          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
-          mv -Force windows-x64-release/* C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+          if ($LASTEXITCODE -ne 0) { throw "Preparazione di Flutter non riuscita" }
+          Invoke-WebRequest https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip -MaximumRetryCount 5 -RetryIntervalSec 10
+          if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne "ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e") { throw "Motore Flutter diverso da quello atteso" }
+          Expand-Archive windows-x64-release.zip -DestinationPath windows-x64-release
+          mv -Force windows-x64-release/* C:/flutter/bin/cache/artifacts/engine/windows-x64-release/
 
       - name: Correggi Flutter
         shell: bash
         run: |
-          FL=$(dirname $(dirname $(which flutter)))
-          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff "$FL"
-          cd "$FL"
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff /c/flutter/
+          cd /c/flutter
           git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
 
       - name: Installa Rust
