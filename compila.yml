@@ -1,0 +1,310 @@
+# Client di assistenza "Supporto", basato su RustDesk 1.4.7
+# https://github.com/rustdesk/rustdesk - licenza AGPL-3.0
+#
+# Scarica il sorgente ufficiale, applica le modifiche del passo
+# "Personalizza" e compila Supporto.exe per Windows a 64 bit.
+
+name: Compila Supporto
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/compila.yml", "logo.png", "icona.png"]
+
+permissions:
+  contents: read
+
+env:
+  # ===== DATI DA MODIFICARE SE CAMBIA QUALCOSA =====
+  NOME_APP: "TouchDmisSupport"    # solo lettere e numeri, senza spazi
+  SERVER: "94.125.236.152"
+  CHIAVE: "E5XO86OYUcgcItsL0cRgm70GDw8KNHnG9HKooKngg8M="   # chiave PUBBLICA
+  # =================================================
+  RUSTDESK_COMMIT: "0c86d4616298f09435f6236599b300964aa61460"   # versione 1.4.7
+  RUST_VERSION: "1.75"
+  LLVM_VERSION: "15.0.6"
+  FLUTTER_VERSION: "3.24.5"
+  VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+  VCPKG_COMMIT_ID: "120deac3062162151622ca4860575a33844ba10b"
+
+jobs:
+  bridge:
+    name: 1 - Preparazione
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Scarica il sorgente di RustDesk
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: ${{ env.RUSTDESK_COMMIT }}
+          submodules: recursive
+
+      - name: Installa i prerequisiti
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ca-certificates clang cmake curl gcc git g++ \
+            libclang-dev libgtk-3-dev llvm-dev nasm ninja-build pkg-config wget
+
+      - name: Installa Rust
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-unknown-linux-gnu
+          components: "rustfmt"
+
+      - name: Installa Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: "stable"
+          flutter-version: "3.22.3"
+          cache: true
+
+      - name: Genera i file di collegamento
+        run: |
+          cargo install cargo-expand --version 1.0.95 --locked
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features "uuid" --locked
+          pushd flutter
+          sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' pubspec.yaml
+          flutter pub get
+          popd
+          ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: file-intermedi
+          retention-days: 1
+          path: |
+            ./src/bridge_generated.rs
+            ./src/bridge_generated.io.rs
+            ./flutter/lib/generated_bridge.dart
+            ./flutter/lib/generated_bridge.freezed.dart
+            ./flutter/macos/Runner/bridge_generated.h
+
+  windows:
+    name: 2 - Compilazione Windows
+    needs: bridge
+    runs-on: windows-2022
+    steps:
+      - name: Esporta le variabili della cache
+        uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: Scarica il sorgente di RustDesk
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: ${{ env.RUSTDESK_COMMIT }}
+          submodules: recursive
+
+      - name: Personalizza
+        shell: python
+        run: |
+          import base64, json, os, re
+
+          nome, server, chiave = (os.environ[k].strip() for k in ("NOME_APP", "SERVER", "CHIAVE"))
+          assert re.fullmatch(r"[A-Za-z0-9]{2,30}", nome), "NOME_APP non valido"
+          assert re.fullmatch(r"[A-Za-z0-9.:-]+", server), "SERVER non valido"
+          assert len(base64.b64decode(chiave, validate=True)) == 32, "CHIAVE non valida"
+
+          def sostituisci(file, vecchio, nuovo):
+              with open(file, encoding="utf-8", newline="") as f:
+                  testo = f.read()
+              crlf = "\r\n" in testo
+              testo = testo.replace("\r\n", "\n")
+              assert testo.count(vecchio) == 1, f"{file}: testo da modificare non trovato"
+              testo = testo.replace(vecchio, nuovo)
+              if crlf:
+                  testo = testo.replace("\n", "\r\n")
+              with open(file, "w", encoding="utf-8", newline="") as f:
+                  f.write(testo)
+
+          # Impostazioni fisse del client
+          config = {
+              "app-name": nome,
+              "conn-type": "incoming",        # solo ID e password
+              "disable-installation": "Y",    # nessun pulsante Installa
+              "disable-settings": "Y",        # nessuna schermata impostazioni
+              "override-settings": {
+                  "custom-rendezvous-server": server,
+                  "key": chiave,
+                  "verification-method": "use-temporary-password",
+              },
+          }
+          with open("src/supporto.json", "w", encoding="utf-8") as f:
+              json.dump(config, f, indent=2)
+
+          # Carica le impostazioni incluse nel programma
+          sostituisci("src/common.rs",
+              "pub fn load_custom_client() {\n",
+              "pub fn load_custom_client() {\n"
+              "    match serde_json::from_str(include_str!(\"supporto.json\")) {\n"
+              "        Ok(data) => apply_custom_client(data),\n"
+              "        Err(e) => log::error!(\"Invalid embedded config: {}\", e),\n"
+              "    }\n")
+          sostituisci("src/common.rs",
+              "        log::error!(\"Failed to parse custom client config\");\n"
+              "        return;\n"
+              "    };\n",
+              "        log::error!(\"Failed to parse custom client config\");\n"
+              "        return;\n"
+              "    };\n"
+              "    apply_custom_client(data);\n"
+              "}\n\n"
+              "fn apply_custom_client(mut data: HashMap<String, serde_json::Value>) {\n")
+          sostituisci("src/common.rs",
+              "    let Ok(mut data) =\n        serde_json::from_slice::<std::collections::HashMap",
+              "    let Ok(data) =\n        serde_json::from_slice::<std::collections::HashMap")
+
+          # Cartella propria, separata da un eventuale RustDesk normale
+          sostituisci("libs/portable/src/main.rs",
+              'const APP_PREFIX: &str = "rustdesk";',
+              f'const APP_PREFIX: &str = "{nome.lower()}";')
+
+          # Nome mostrato da Windows (il copyright originale resta)
+          rc = "flutter/windows/runner/Runner.rc"
+          sostituisci(rc, '"RustDesk Remote Desktop"', f'"{nome} (basato su RustDesk)"')
+          sostituisci(rc, 'VALUE "ProductName", "RustDesk"', f'VALUE "ProductName", "{nome}"')
+          sostituisci(rc, '"rustdesk.exe"', f'"{nome}.exe"')
+
+      # Facoltativi, nella pagina principale del repository:
+      #   logo.png  = immagine in alto nella finestra
+      #   icona.png = icona del programma (quadrata)
+      - name: Scarica le tue immagini
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: personale
+
+      - name: Applica le tue immagini
+        shell: bash
+        run: |
+          python -m pip install --quiet pillow
+          cat > immagini.py <<'FINE'
+          import os
+          from PIL import Image
+
+          if os.path.isfile("personale/logo.png"):
+              im = Image.open("personale/logo.png").convert("RGBA")
+              im.thumbnail((900, 180), Image.LANCZOS)
+              im.save("flutter/assets/logo.png")
+              print("Logo applicato")
+          else:
+              print("logo.png non presente: nessun logo")
+
+          if os.path.isfile("personale/icona.png"):
+              im = Image.open("personale/icona.png").convert("RGBA")
+              lato = max(im.size)
+              q = Image.new("RGBA", (lato, lato), (0, 0, 0, 0))
+              q.paste(im, ((lato - im.width) // 2, (lato - im.height) // 2))
+              q = q.resize((256, 256), Image.LANCZOS)
+              misure = [(n, n) for n in (16, 24, 32, 48, 64, 128, 256)]
+              for f in ("res/icon.ico", "flutter/windows/runner/resources/app_icon.ico"):
+                  q.save(f, sizes=misure)
+              q.save("res/tray-icon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
+              q.save("flutter/assets/icon.png")
+              print("Icona applicata")
+          else:
+              print("icona.png non presente: icona originale")
+          FINE
+          python immagini.py
+          rm -rf immagini.py personale
+
+      - name: Salva l'elenco delle modifiche
+        shell: bash
+        run: |
+          mkdir -p consegna
+          git add -N src/supporto.json
+          git diff > consegna/modifiche.patch
+          cat consegna/modifiche.patch
+          cp LICENCE consegna/LICENZA.txt
+          {
+            echo "$NOME_APP e' una versione modificata di RustDesk 1.4.7, licenza AGPL-3.0 (LICENZA.txt)."
+            echo "Sorgente originale: https://github.com/rustdesk/rustdesk/tree/$RUSTDESK_COMMIT"
+            echo "Modifiche e compilazione: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          } > consegna/NOTE.txt
+
+      - name: Recupera i file di collegamento
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: file-intermedi
+          path: ./
+
+      - name: Installa LLVM
+        uses: KyleMayes/install-llvm-action@1a3da29f56261a1e1f937ec88f0856a9b8321d7e # v1
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Installa Flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Usa il motore Flutter di RustDesk
+        run: |
+          flutter doctor -v
+          flutter precache --windows
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
+          mv -Force windows-x64-release/* C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+
+      - name: Correggi Flutter
+        shell: bash
+        run: |
+          FL=$(dirname $(dirname $(which flutter)))
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff "$FL"
+          cd "$FL"
+          git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+
+      - name: Installa Rust
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+          components: "rustfmt"
+
+      - name: Prepara vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: false
+
+      - name: Compila le librerie video
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        shell: bash
+        run: |
+          if ! $VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r f; do echo "== $f"; cat "$f"; done
+            exit 1
+          fi
+
+      - name: Compila il programma
+        run: |
+          python3 .\build.py --portable --hwcodec --flutter --vram --skip-portable-pack
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          mv ./flutter/build/windows/x64/runner/Release ./rustdesk
+          mv ./rustdesk/rustdesk.exe "./rustdesk/$env:NOME_APP.exe"
+
+      - name: Crea l'exe unico
+        shell: bash
+        run: |
+          res=$(find . -name "Runner.res" | head -1)
+          [ -n "$res" ] && cp "$res" ./libs/portable/Runner.res
+          sed -i '/dpiAware/d' res/manifest.xml
+          pushd ./libs/portable
+          pip3 install -r requirements.txt
+          python3 ./generate.py -f ../../rustdesk/ -o . -e "../../rustdesk/$NOME_APP.exe"
+          popd
+          mv ./target/release/rustdesk-portable-packer.exe "./consegna/$NOME_APP.exe"
+          sha256sum "./consegna/$NOME_APP.exe"
+
+      - name: Pubblica il risultato
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.NOME_APP }}-Windows
+          path: consegna
+          if-no-files-found: error
