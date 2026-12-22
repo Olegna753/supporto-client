@@ -15,6 +15,7 @@ permissions:
 env:
   # ===== DATI DA MODIFICARE SE CAMBIA QUALCOSA =====
   NOME_APP: "TouchDMISSupport"    # solo lettere e numeri, senza spazi
+  NOME_FILE: "TouchDMIS_Support"  # nome dell'exe da distribuire, senza .exe
   SERVER: "94.125.236.152"
   CHIAVE: "E5XO86OYUcgcItsL0cRgm70GDw8KNHnG9HKooKngg8M="   # chiave PUBBLICA
   # =================================================
@@ -225,7 +226,7 @@ jobs:
           cat consegna/modifiche.patch
           cp LICENCE consegna/LICENZA.txt
           {
-            echo "$NOME_APP e' una versione modificata di RustDesk 1.4.7, licenza AGPL-3.0 (LICENZA.txt)."
+            echo "$NOME_FILE e' una versione modificata di RustDesk 1.4.7, licenza AGPL-3.0 (LICENZA.txt)."
             echo "Versione modificata e compilata il $(date +%d/%m/%Y)."
             echo "Sorgente originale: https://github.com/rustdesk/rustdesk/tree/$RUSTDESK_COMMIT"
             echo "Modifiche e compilazione: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
@@ -321,12 +322,12 @@ jobs:
           pip3 install -r requirements.txt
           python3 ./generate.py -f ../../rustdesk/ -o . -e "../../rustdesk/$NOME_APP.exe"
           popd
-          mv ./target/release/rustdesk-portable-packer.exe "./consegna/$NOME_APP.exe"
-          sha256sum "./consegna/$NOME_APP.exe"
+          mv ./target/release/rustdesk-portable-packer.exe "./consegna/$NOME_FILE.exe"
+          sha256sum "./consegna/$NOME_FILE.exe"
 
       - name: Pubblica il risultato
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ${{ env.NOME_APP }}-Windows
+          name: ${{ env.NOME_FILE }}-Windows
           path: consegna
           if-no-files-found: error
