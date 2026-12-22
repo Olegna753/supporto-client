@@ -131,6 +131,7 @@ jobs:
                   "custom-rendezvous-server": server,
                   "key": chiave,
                   "verification-method": "use-temporary-password",
+                  "lang": "en",               # interfaccia sempre in inglese
               },
           }
           with open("src/supporto.json", "w", encoding="utf-8") as f:
