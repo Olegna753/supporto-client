@@ -5,12 +5,12 @@
 # "Personalizza" e compila il client per Windows a 64 bit.
 #
 # Ogni software ha la sua cartella, con dentro logo.png e icona.png:
-#   prodotti/TouchDMIS/      ->  TouchDMIS_Support.exe
-#   prodotti/AltroSoftware/  ->  AltroSoftware_Support.exe
+#   prodotti/TouchDMIS/  tipo cliente  ->  TouchDMIS_Support.exe  (solo ID e password)
+#   prodotti/Azienda/    tipo tecnico  ->  Azienda_Desk.exe       (completo)
 
 name: Compila Supporto
 
-run-name: Compila ${{ inputs.prodotto }}
+run-name: Compila ${{ inputs.prodotto }} (${{ inputs.tipo }})
 
 on:
   workflow_dispatch:
@@ -20,6 +20,14 @@ on:
         required: true
         default: "TouchDMIS"
         type: string
+      tipo:
+        description: "Tipo di programma"
+        required: true
+        default: "cliente"
+        type: choice
+        options:
+          - cliente
+          - tecnico
 
 permissions:
   contents: read
@@ -27,6 +35,7 @@ permissions:
 env:
   # ===== DATI DA MODIFICARE SE CAMBIA QUALCOSA =====
   PRODOTTO: ${{ inputs.prodotto }}
+  TIPO: ${{ inputs.tipo }}
   SERVER: "94.125.236.152"
   CHIAVE: "E5XO86OYUcgcItsL0cRgm70GDw8KNHnG9HKooKngg8M="   # chiave PUBBLICA
   # =================================================
@@ -116,8 +125,9 @@ jobs:
         shell: bash
         run: |
           [[ "$PRODOTTO" =~ ^[A-Za-z0-9_-]{2,25}$ ]] || { echo "::error::Nome non valido: usa solo lettere, numeri, - e _"; exit 1; }
-          echo "NOME_FILE=${PRODOTTO}_Support" >> "$GITHUB_ENV"
-          echo "NOME_APP=${PRODOTTO//[-_]/}Support" >> "$GITHUB_ENV"
+          if [ "$TIPO" = tecnico ]; then S=Desk; else S=Support; fi
+          echo "NOME_FILE=${PRODOTTO}_$S" >> "$GITHUB_ENV"
+          echo "NOME_APP=${PRODOTTO//[-_]/}$S" >> "$GITHUB_ENV"
 
       - name: Esporta le variabili della cache
         uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
@@ -169,6 +179,15 @@ jobs:
                   "theme": "light",           # tema sempre chiaro
               },
           }
+          if os.environ["TIPO"] == "tecnico":
+              # Client completo per chi fa assistenza: solo server e chiave sono fissi
+              config = {
+                  "app-name": nome,
+                  "override-settings": {
+                      "custom-rendezvous-server": server,
+                      "key": chiave,
+                  },
+              }
           with open("src/supporto.json", "w", encoding="utf-8") as f:
               json.dump(config, f, indent=2)
 
