@@ -1,21 +1,32 @@
-# Client di assistenza "Supporto", basato su RustDesk 1.4.7
+# Client di assistenza basati su RustDesk 1.4.7, uno per ogni software
 # https://github.com/rustdesk/rustdesk - licenza AGPL-3.0
 #
 # Scarica il sorgente ufficiale, applica le modifiche del passo
-# "Personalizza" e compila Supporto.exe per Windows a 64 bit.
+# "Personalizza" e compila il client per Windows a 64 bit.
+#
+# Ogni software ha la sua cartella, con dentro logo.png e icona.png:
+#   prodotti/TouchDMIS/      ->  TouchDMIS_Support.exe
+#   prodotti/AltroSoftware/  ->  AltroSoftware_Support.exe
 
 name: Compila Supporto
 
+run-name: Compila ${{ inputs.prodotto }}
+
 on:
   workflow_dispatch:
+    inputs:
+      prodotto:
+        description: "Nome della cartella dentro prodotti"
+        required: true
+        default: "TouchDMIS"
+        type: string
 
 permissions:
   contents: read
 
 env:
   # ===== DATI DA MODIFICARE SE CAMBIA QUALCOSA =====
-  NOME_APP: "TouchDMISSupport"    # solo lettere e numeri, senza spazi
-  NOME_FILE: "TouchDMIS_Support"  # nome dell'exe da distribuire, senza .exe
+  PRODOTTO: ${{ inputs.prodotto }}
   SERVER: "94.125.236.152"
   CHIAVE: "E5XO86OYUcgcItsL0cRgm70GDw8KNHnG9HKooKngg8M="   # chiave PUBBLICA
   # =================================================
@@ -31,6 +42,23 @@ jobs:
     name: 1 - Preparazione
     runs-on: ubuntu-22.04
     steps:
+      - name: Scarica le tue immagini
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: personale
+
+      - name: Controlla la cartella del prodotto
+        run: |
+          [[ "$PRODOTTO" =~ ^[A-Za-z0-9_-]{2,25}$ ]] || { echo "::error::Nome non valido: usa solo lettere, numeri, - e _"; exit 1; }
+          for f in logo.png icona.png; do
+            if [ ! -f "personale/prodotti/$PRODOTTO/$f" ]; then
+              echo "::error::Manca prodotti/$PRODOTTO/$f (attenzione a maiuscole e minuscole)"
+              echo "File presenti in prodotti:"; (cd personale && find prodotti -type f) || true
+              exit 1
+            fi
+          done
+          rm -rf personale
+
       - name: Scarica il sorgente di RustDesk
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -84,6 +112,13 @@ jobs:
     needs: bridge
     runs-on: windows-2022
     steps:
+      - name: Imposta i nomi
+        shell: bash
+        run: |
+          [[ "$PRODOTTO" =~ ^[A-Za-z0-9_-]{2,25}$ ]] || { echo "::error::Nome non valido: usa solo lettere, numeri, - e _"; exit 1; }
+          echo "NOME_FILE=${PRODOTTO}_Support" >> "$GITHUB_ENV"
+          echo "NOME_APP=${PRODOTTO//[-_]/}Support" >> "$GITHUB_ENV"
+
       - name: Esporta le variabili della cache
         uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
         with:
@@ -104,7 +139,7 @@ jobs:
           import base64, json, os, re
 
           nome, server, chiave = (os.environ[k].strip() for k in ("NOME_APP", "SERVER", "CHIAVE"))
-          assert re.fullmatch(r"[A-Za-z0-9]{2,30}", nome), "NOME_APP non valido"
+          assert re.fullmatch(r"[A-Za-z0-9]{2,40}", nome), "NOME_APP non valido"
           assert re.fullmatch(r"[A-Za-z0-9.:-]+", server), "SERVER non valido"
           assert len(base64.b64decode(chiave, validate=True)) == 32, "CHIAVE non valida"
 
@@ -175,9 +210,8 @@ jobs:
           sostituisci(rc, 'VALUE "ProductName", "RustDesk"', f'VALUE "ProductName", "{nome}"')
           sostituisci(rc, '"rustdesk.exe"', f'"{nome}.exe"')
 
-      # Facoltativi, nella pagina principale del repository:
-      #   logo.png  = immagine in alto nella finestra
-      #   icona.png = icona del programma (quadrata)
+      # logo.png  = immagine in alto nella finestra
+      # icona.png = icona del programma (quadrata)
       - name: Scarica le tue immagini
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -191,16 +225,18 @@ jobs:
           import os
           from PIL import Image
 
-          if os.path.isfile("personale/logo.png"):
-              im = Image.open("personale/logo.png").convert("RGBA")
+          cartella = "personale/prodotti/" + os.environ["PRODOTTO"]
+
+          if os.path.isfile(cartella + "/logo.png"):
+              im = Image.open(cartella + "/logo.png").convert("RGBA")
               im.thumbnail((900, 180), Image.LANCZOS)
               im.save("flutter/assets/logo.png")
               print("Logo applicato")
           else:
               print("logo.png non presente: nessun logo")
 
-          if os.path.isfile("personale/icona.png"):
-              im = Image.open("personale/icona.png").convert("RGBA")
+          if os.path.isfile(cartella + "/icona.png"):
+              im = Image.open(cartella + "/icona.png").convert("RGBA")
               lato = max(im.size)
               q = Image.new("RGBA", (lato, lato), (0, 0, 0, 0))
               q.paste(im, ((lato - im.width) // 2, (lato - im.height) // 2))
